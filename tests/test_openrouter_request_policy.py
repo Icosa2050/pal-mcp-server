@@ -408,7 +408,10 @@ def test_invalid_request_parameters_fail_before_send(setup_policy, kwargs):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("model", [MODEL, "google/gemini-4-argon", "anthropic/claude-sonnet-4.5"])
 @pytest.mark.parametrize("enabled", [True, False])
-async def test_chat_forwards_requested_effort_for_governed_models(setup_policy, monkeypatch, tmp_path, model, enabled):
+@pytest.mark.parametrize("thinking_mode", ["low", "high"])
+async def test_chat_forwards_requested_effort_for_governed_models(
+    setup_policy, monkeypatch, tmp_path, model, enabled, thinking_mode
+):
     from providers.registry import ModelProviderRegistry
     from tools.chat import ChatTool
 
@@ -421,7 +424,7 @@ async def test_chat_forwards_requested_effort_for_governed_models(setup_policy, 
         {
             "prompt": "Reply OK.",
             "model": model,
-            "thinking_mode": "low",
+            "thinking_mode": thinking_mode,
             "working_directory_absolute_path": str(tmp_path),
         }
     )
@@ -429,7 +432,7 @@ async def test_chat_forwards_requested_effort_for_governed_models(setup_policy, 
     assert json.loads(result[0].text)["status"] in {"success", "continuation_available"}
     assert len(requests) == 1
     if enabled:
-        assert sent(requests)["reasoning"] == {"effort": "low"}
+        assert sent(requests)["reasoning"] == {"effort": thinking_mode}
     else:
         assert "reasoning" not in sent(requests)
     assert rows(directory)[0]["status"] == "ok"
@@ -458,3 +461,58 @@ def test_capability_lookup_does_not_warn_for_ungoverned_models(setup_policy, cap
     with caplog.at_level("WARNING"):
         provider.get_capabilities("unknown/new-model")
     assert not any("No OpenRouter request policy" in record.message for record in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_chat_honors_effort_with_custom_catalog_thinking_disabled(setup_policy, monkeypatch, tmp_path):
+    from providers.registry import ModelProviderRegistry
+    from tools.chat import ChatTool
+
+    model = "google/gemini-4-argon"
+    catalog = tmp_path / "openrouter_models.json"
+    catalog.write_text(
+        json.dumps(
+            {
+                "models": [
+                    {
+                        "model_name": model,
+                        "aliases": ["custom-argon"],
+                        "context_window": 32768,
+                        "max_output_tokens": 32768,
+                        "supports_extended_thinking": False,
+                    }
+                ]
+            }
+        )
+    )
+    monkeypatch.setenv("OPENROUTER_MODELS_CONFIG_PATH", str(catalog))
+    config, factory, _ = setup_policy
+    config["models"] = {model: {"supported_efforts": ["low", "high"]}}
+    provider, requests = factory()
+    monkeypatch.setattr(ModelProviderRegistry, "get_provider_for_model", lambda name: provider)
+    assert provider._registry.get_capabilities(model).supports_extended_thinking is False
+
+    for effort in ("low", "high"):
+        await ChatTool().execute(
+            {
+                "prompt": "Reply OK.",
+                "model": "custom-argon",
+                "thinking_mode": effort,
+                "working_directory_absolute_path": str(tmp_path),
+            }
+        )
+        assert sent(requests)["model"] == model
+        assert sent(requests)["reasoning"] == {"effort": effort}
+    assert len(requests) == 2
+    assert provider._registry.get_capabilities(model).supports_extended_thinking is False
+
+
+def test_unknown_model_warning_is_once_across_threads(setup_policy, caplog):
+    from concurrent.futures import ThreadPoolExecutor
+
+    _, factory, _ = setup_policy
+    provider, _ = factory()
+    with caplog.at_level("WARNING"), ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(provider._request_policy.model_policy, ["unknown/new-model"] * 64))
+    assert all(result is None for result in results)
+    assert sum("No OpenRouter request policy" in record.message for record in caplog.records) == 1

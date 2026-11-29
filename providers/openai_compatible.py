@@ -7,6 +7,7 @@ import time
 from typing import Any
 from urllib.parse import urlparse
 
+import httpx
 from openai import OpenAI
 
 from utils.env import get_env, suppress_env_vars
@@ -146,7 +147,6 @@ class OpenAICompatibleProvider(ModelProvider):
         Returns:
             httpx.Timeout object with appropriate timeout settings
         """
-        import httpx
 
         # Default timeouts - more generous for custom/local endpoints
         default_connect = 30.0  # 30 seconds for connection (vs OpenAI's 5s)
@@ -261,7 +261,6 @@ class OpenAICompatibleProvider(ModelProvider):
     def client(self):
         """Lazy initialization of OpenAI client with security checks and timeout configuration."""
         if self._client is None:
-            import httpx
 
             proxy_env_vars = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]
 
@@ -670,11 +669,10 @@ class OpenAICompatibleProvider(ModelProvider):
             try:
                 client = self.client
                 if deadline is not None:
-                    import httpx
 
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
-                        raise RuntimeError("OpenRouter request deadline exceeded")
+                        raise RuntimeError(f"{self.FRIENDLY_NAME} request deadline exceeded")
                     client = client.with_options(max_retries=0, timeout=httpx.Timeout(remaining))
                 response = client.chat.completions.create(**completion_params)
                 self._validate_chat_completion(response, completion_params)

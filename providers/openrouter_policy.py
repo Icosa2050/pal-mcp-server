@@ -4,6 +4,7 @@ import json
 import logging
 import math
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from .shared import ModelCapabilities
@@ -50,14 +51,18 @@ class OpenRouterRequestPolicy:
             if type(policy.get("omit_temperature", False)) is not bool:
                 raise ValueError(f"Invalid omit_temperature for {model}")
         self._warned_models: set[str] = set()
+        self._warning_lock = Lock()
 
     def model_policy(self, model: str, *, warn_missing: bool = True) -> dict[str, Any] | None:
         """Match canonical names and variants; optionally warn once at the request boundary."""
         base = model.split("@", 1)[0].split(":", 1)[0]
         policy = self.models.get(base)
-        if policy is None and warn_missing and base not in self._warned_models:
-            self._warned_models.add(base)
-            logging.warning("No OpenRouter request policy for %s; using standard behavior", base)
+        if policy is None and warn_missing:
+            with self._warning_lock:
+                should_warn = base not in self._warned_models
+                self._warned_models.add(base)
+            if should_warn:
+                logging.warning("No OpenRouter request policy for %s; using standard behavior", base)
         return policy
 
     def prepare(
