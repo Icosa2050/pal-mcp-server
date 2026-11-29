@@ -506,6 +506,19 @@ class OpenAICompatibleProvider(ModelProvider):
             logging.error(error_msg)
             raise RuntimeError(error_msg) from exc
 
+    def _prepare_chat_completion(
+        self,
+        params: dict[str, Any],
+        capabilities: ModelCapabilities | None,
+        max_output_tokens: int | None,
+        kwargs: dict[str, Any],
+    ) -> tuple[int, float | None]:
+        """Customize a chat request and its PAL attempt/time budget."""
+        return 4, None
+
+    def _validate_chat_completion(self, response: Any, params: dict[str, Any]) -> None:
+        """Validate a raw chat response before recording success in the ledger."""
+
     def generate_content(
         self,
         prompt: str,
@@ -619,6 +632,10 @@ class OpenAICompatibleProvider(ModelProvider):
                     continue  # Skip unsupported parameters for reasoning models
                 completion_params[key] = value
 
+        max_retries, request_timeout = self._prepare_chat_completion(
+            completion_params, capabilities, max_output_tokens, kwargs
+        )
+
         # Check if this model needs the Responses API endpoint
         # Prefer capability metadata; fall back to static map when capabilities unavailable
         use_responses_api = False
@@ -642,17 +659,27 @@ class OpenAICompatibleProvider(ModelProvider):
             )
 
         # Retry logic with progressive delays
-        max_retries = 4  # Total of 4 attempts
         retry_delays = [1, 3, 5, 8]  # Progressive delays: 1s, 3s, 5s, 8s
         attempt_counter = {"value": 0}
+        deadline = time.monotonic() + request_timeout if request_timeout is not None else None
 
         def _attempt() -> ModelResponse:
             attempt_counter["value"] += 1
             ts_start = time.time()
+            response = None
             try:
-                response = self.client.chat.completions.create(**completion_params)
+                client = self.client
+                if deadline is not None:
+                    import httpx
+
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise RuntimeError("OpenRouter request deadline exceeded")
+                    client = client.with_options(max_retries=0, timeout=httpx.Timeout(remaining))
+                response = client.chat.completions.create(**completion_params)
+                self._validate_chat_completion(response, completion_params)
             except Exception as exc:
-                self._record_usage_ledger(model_name=resolved_model, ts_start=ts_start, error=exc)
+                self._record_usage_ledger(model_name=resolved_model, ts_start=ts_start, response=response, error=exc)
                 raise
             self._record_usage_ledger(model_name=resolved_model, ts_start=ts_start, response=response)
 
@@ -800,7 +827,7 @@ class OpenAICompatibleProvider(ModelProvider):
                     usage=usage,
                     generation_id=getattr(response, "id", None),
                     served_model=getattr(response, "model", None),
-                    status="ok",
+                    status="error" if error is not None else "ok",
                 )
             elif error is not None:
                 body = self._billed_error_envelope(error)

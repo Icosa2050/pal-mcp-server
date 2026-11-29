@@ -1,0 +1,100 @@
+{
+  "_note": "Example from a local policy snapshot; verify model effort support before use. No routing overrides. See ../openrouter-request-policy.md for sync timeout semantics.",
+  "timeout_seconds": 900,
+  "max_attempts": 2,
+  "max_output_tokens": 32768,
+  "default_thinking_mode": "high",
+  "models": {
+    "google/gemini-4-argon": {
+      "supported_efforts": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "omit_temperature": true
+    },
+    "google/gemini-4-carbon": {
+      "supported_efforts": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "omit_temperature": true
+    },
+    "deepseek/deepseek-v4-pro-0813": {
+      "supported_efforts": [
+        "max",
+        "high",
+        "low"
+      ]
+    },
+    "deepseek/deepseek-v4.1-flash": {
+      "supported_efforts": [
+        "max",
+        "high",
+        "low"
+      ]
+    },
+    "qwen/qwen3.8-2.4t-a95b": {
+      "supported_efforts": [
+        "xhigh",
+        "medium",
+        "low"
+      ]
+    },
+    "qwen/qwen3.8-27b": {
+      "supported_efforts": [
+        "xhigh",
+        "medium",
+        "low"
+      ]
+    },
+    "z-ai/glm-5.3": {
+      "supported_efforts": [
+        "max",
+        "high",
+        "low"
+      ]
+    },
+    "z-ai/glm-5.3-flash": {
+      "supported_efforts": [
+        "max",
+        "high",
+        "low"
+      ]
+    },
+    "moonshotai/kimi-k3": {
+      "supported_efforts": [
+        "max",
+        "high",
+        "low"
+      ]
+    },
+    "google/gemini-3.8-flash": {
+      "supported_efforts": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "omit_temperature": true
+    },
+    "x-ai/grok-4.6": {
+      "supported_efforts": [
+        "xhigh",
+        "high",
+        "medium",
+        "low"
+      ]
+    },
+    "minimax/minimax-m3": {
+      "supported_efforts": []
+    },
+    "~deepseek/deepseek-pro-latest": {
+      "supported_efforts": [
+        "max",
+        "high",
+        "low"
+      ]
+    }
+  }
+}
