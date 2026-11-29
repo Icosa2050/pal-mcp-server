@@ -1,10 +1,13 @@
 """OpenRouter provider implementation."""
 
+import copy
 import logging
+from typing import Any
 
 from utils.env import get_env
 
 from .openai_compatible import OpenAICompatibleProvider
+from .openrouter_policy import OpenRouterPolicyError, OpenRouterRequestPolicy
 from .registries.openrouter import OpenRouterModelRegistry
 from .shared import (
     ModelCapabilities,
@@ -55,6 +58,8 @@ class OpenRouterProvider(OpenAICompatibleProvider):
         """
         base_url = "https://openrouter.ai/api/v1"
         self._alias_cache: dict[str, str] = {}
+        policy_path = get_env("OPENROUTER_POLICY_CONFIG_PATH")
+        self._request_policy = OpenRouterRequestPolicy(policy_path) if policy_path else None
         super().__init__(api_key, base_url=base_url, **kwargs)
 
         # Initialize model registry
@@ -65,9 +70,48 @@ class OpenRouterProvider(OpenAICompatibleProvider):
             aliases = self._registry.list_aliases()
             logging.info(f"OpenRouter loaded {len(models)} models with {len(aliases)} aliases")
 
+    def _prepare_chat_completion(
+        self,
+        params: dict[str, Any],
+        capabilities: ModelCapabilities | None,
+        max_output_tokens: int | None,
+        kwargs: dict[str, Any],
+    ) -> tuple[int, float | None]:
+        """Opt known models into request controls without replacing the sync transport."""
+        if self._request_policy and self._request_policy.prepare(
+            params, capabilities, kwargs.get("thinking_mode"), max_output_tokens
+        ):
+            return self._request_policy.attempts, self._request_policy.timeout
+        return super()._prepare_chat_completion(params, capabilities, max_output_tokens, kwargs)
+
+    def _validate_chat_completion(self, response: Any, params: dict[str, Any]) -> None:
+        """Validate policy answers inside the shared raw-response ledger boundary."""
+        if self._request_policy and self._request_policy.model_policy(params["model"]) is not None:
+            self._request_policy.validate_response(response)
+
+    def _is_error_retryable(self, error: Exception) -> bool:
+        """Never repeat a paid generation solely because its answer is incomplete."""
+        if isinstance(error, OpenRouterPolicyError):
+            return False
+        return super()._is_error_retryable(error)
+
     # ------------------------------------------------------------------
     # Capability surface
     # ------------------------------------------------------------------
+
+    def _finalise_capabilities(
+        self,
+        capabilities: ModelCapabilities,
+        canonical_name: str,
+        requested_name: str,
+    ) -> ModelCapabilities:
+        """Let tool-layer feature gating forward thinking modes for governed models."""
+        capabilities = super()._finalise_capabilities(capabilities, canonical_name, requested_name)
+        if self._request_policy and self._request_policy.model_policy(canonical_name, warn_missing=False) is not None:
+            # The catalog is shared with policy-off providers; preserve its original flags.
+            capabilities = copy.copy(capabilities)
+            capabilities.supports_extended_thinking = True
+        return capabilities
 
     def _lookup_capabilities(
         self,
