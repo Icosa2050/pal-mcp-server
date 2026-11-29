@@ -1,5 +1,6 @@
 """OpenRouter provider implementation."""
 
+import copy
 import logging
 from typing import Any
 
@@ -97,6 +98,20 @@ class OpenRouterProvider(OpenAICompatibleProvider):
     # ------------------------------------------------------------------
     # Capability surface
     # ------------------------------------------------------------------
+
+    def _finalise_capabilities(
+        self,
+        capabilities: ModelCapabilities,
+        canonical_name: str,
+        requested_name: str,
+    ) -> ModelCapabilities:
+        """Let tool-layer feature gating forward thinking modes for governed models."""
+        capabilities = super()._finalise_capabilities(capabilities, canonical_name, requested_name)
+        if self._request_policy and self._request_policy.model_policy(canonical_name, warn_missing=False) is not None:
+            # The catalog is shared with policy-off providers; preserve its original flags.
+            capabilities = copy.copy(capabilities)
+            capabilities.supports_extended_thinking = True
+        return capabilities
 
     def _lookup_capabilities(
         self,

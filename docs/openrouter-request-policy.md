@@ -33,7 +33,8 @@ For models present in the policy:
   Select the nearest supported effort at or above the requested mode, capped at
   the model's maximum. The list order does not matter. With no explicit mode,
   use `default_thinking_mode`. An empty list sends `reasoning.enabled=true`
-  without claiming any particular effort.
+  without claiming any particular effort. Governed models advertise thinking
+  support to PAL tools so chat and other simple tools forward the caller's mode.
 - `max_tokens` is the minimum of the caller's requested output limit (when
   provided), the policy cap, and the model catalog output limit (when known).
   Reasoning and visible output share this budget.

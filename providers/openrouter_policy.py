@@ -51,11 +51,11 @@ class OpenRouterRequestPolicy:
                 raise ValueError(f"Invalid omit_temperature for {model}")
         self._warned_models: set[str] = set()
 
-    def model_policy(self, model: str) -> dict[str, Any] | None:
-        """Match canonical names and variants; warn once for an unconfigured model."""
+    def model_policy(self, model: str, *, warn_missing: bool = True) -> dict[str, Any] | None:
+        """Match canonical names and variants; optionally warn once at the request boundary."""
         base = model.split("@", 1)[0].split(":", 1)[0]
         policy = self.models.get(base)
-        if policy is None and base not in self._warned_models:
+        if policy is None and warn_missing and base not in self._warned_models:
             self._warned_models.add(base)
             logging.warning("No OpenRouter request policy for %s; using standard behavior", base)
         return policy

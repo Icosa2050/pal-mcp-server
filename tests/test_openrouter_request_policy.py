@@ -403,3 +403,58 @@ def test_invalid_request_parameters_fail_before_send(setup_policy, kwargs):
     with pytest.raises(ValueError):
         provider.generate_content("hi", MODEL, **kwargs)
     assert requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", [MODEL, "google/gemini-4-argon", "anthropic/claude-sonnet-4.5"])
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_chat_forwards_requested_effort_for_governed_models(setup_policy, monkeypatch, tmp_path, model, enabled):
+    from providers.registry import ModelProviderRegistry
+    from tools.chat import ChatTool
+
+    config, factory, directory = setup_policy
+    config["models"] = {model: {"supported_efforts": ["low", "high"]}}
+    provider, requests = factory(enabled=enabled)
+    monkeypatch.setattr(ModelProviderRegistry, "get_provider_for_model", lambda name: provider)
+
+    result = await ChatTool().execute(
+        {
+            "prompt": "Reply OK.",
+            "model": model,
+            "thinking_mode": "low",
+            "working_directory_absolute_path": str(tmp_path),
+        }
+    )
+
+    assert json.loads(result[0].text)["status"] in {"success", "continuation_available"}
+    assert len(requests) == 1
+    if enabled:
+        assert sent(requests)["reasoning"] == {"effort": "low"}
+    else:
+        assert "reasoning" not in sent(requests)
+    assert rows(directory)[0]["status"] == "ok"
+
+
+@pytest.mark.parametrize("model", ["google/gemini-4-argon", "anthropic/claude-sonnet-4.5"])
+def test_thinking_capability_is_local_to_governed_provider(setup_policy, model):
+    config, factory, _ = setup_policy
+    config["models"] = {model: {"supported_efforts": []}}
+    governed, _ = factory()
+    capabilities = governed.get_capabilities(model)
+    assert capabilities.supports_extended_thinking is True
+    if model == "google/gemini-4-argon":
+        assert capabilities._is_generic is True
+    else:
+        assert governed._registry.get_capabilities(model).supports_extended_thinking is False
+
+    standard, _ = factory(enabled=False)
+    assert standard.get_capabilities(model).supports_extended_thinking is False
+    assert governed.get_capabilities("unknown/new-model").supports_extended_thinking is False
+
+
+def test_capability_lookup_does_not_warn_for_ungoverned_models(setup_policy, caplog):
+    _, factory, _ = setup_policy
+    provider, _ = factory()
+    with caplog.at_level("WARNING"):
+        provider.get_capabilities("unknown/new-model")
+    assert not any("No OpenRouter request policy" in record.message for record in caplog.records)
